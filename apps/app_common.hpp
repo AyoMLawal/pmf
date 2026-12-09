@@ -74,7 +74,7 @@ inline void saveResults(const std::string& dir, pmf::GeoModeler& gm,
   fs::create_directories(dir);
   {
     std::ofstream f(dir + "/evolution.csv");
-    f << "cpu_seconds,evaluations,score";
+    f << "wall_seconds,evaluations,score";
     for (auto& n : gm.prior.names) f << ',' << n;
     f << '\n' << std::setprecision(10);
     for (size_t i = 0; i < gm.evol.scores.size(); ++i) {
@@ -91,7 +91,7 @@ inline void saveResults(const std::string& dir, pmf::GeoModeler& gm,
     f << "targetScore(default theta) = " << gm.trainScore << '\n';
     f << "bestScore = " << gm.bestScore << '\n';
     f << "evaluations = " << gm.numEvolvedIters << '\n';
-    f << "cpuSeconds = " << gm.time << '\n';
+    f << "wallSeconds = " << gm.time << '\n';
     f << "invalidCandidates = " << gm.invalidCandidates << '\n';
     gm.showTheta(gm.bestTheta, f);
   }
@@ -118,8 +118,8 @@ inline void checkpoint(pmf::GeoModeler& gm, const std::string& dir,
                 data, {0.1, 0.1, 0.1});
   gm.onImprove = [&gm, dir, &data, cfg](const pmf::GeoModeler&) {
     static double last = -1;
-    double now = pmf::cpuTime();
-    if (last >= 0 && now - last < 30) return;  // at most every 30 CPU seconds
+    double now = pmf::wallTime();
+    if (last >= 0 && now - last < 30) return;  // at most every 30 wall seconds
     last = now;
     saveResults(dir, gm, data, cfg + " (checkpoint: search still running)",
                 false);

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <iostream>
+#include <memory>
 
 #include "pmf/kdtree.hpp"
 #include "pmf/rule.hpp"
@@ -13,7 +14,7 @@ namespace pmf {
 
 struct GeoArgs {
   double lambda = 2.0;
-  double timeTol = 600;      // CPU seconds
+  double timeTol = 600;      // wall-clock seconds
   long maxEvaluations = -1;  // extra stop rule for the port (-1 = off)
   int populationSize = 25;
   bool earlyRejection = true;
@@ -70,6 +71,13 @@ class GeoModeler {
 
  private:
   using Nest = std::vector<std::vector<double>>;
+  // Thread-safe cores: they touch only the Resource passed in, the const
+  // grammar and the const k-d tree.
+  void generate(Resource& r, const std::vector<double>& theta) const;
+  void render(Resource& r) const;
+  double estimate(Resource& r) const;
+  // A fresh Resource with this modeler's resolution and translation.
+  std::unique_ptr<Resource> makeWorkerResource() const;
   void getBestNest(Nest& nest, const Nest& newnest,
                    std::vector<double>& fitness, double& fmin,
                    std::vector<double>& best);
@@ -81,6 +89,9 @@ class GeoModeler {
   GeoArgs a_;
   KDTree tree_;
   bool hasData_ = false;
+  // One render buffer per OpenMP thread, so candidates can be scored at once.
+  // Held by pointer: rules keep a Resource*, so a buffer must never move.
+  std::vector<std::unique_ptr<Resource>> workers_;
 };
 
 }  // namespace pmf

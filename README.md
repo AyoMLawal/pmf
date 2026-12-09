@@ -43,13 +43,19 @@ cp data/bpl_library.bin /path/to/pmf/data/
 
 ```sh
 cd /path/to/pmf
-fit_cylinder                       # real D7 data, 3 CPU-hours like the MATLAB script
+fit_cylinder                       # real D7 data, 3 wall-clock hours (MATLAB used 3 CPU-hours)
 fit_cylinder --imperfection gross --intensity 1 --time-tol 600
-fit_building --time-tol 7200       # MATLAB default is 72000 CPU seconds
+fit_building --time-tol 7200       # MATLAB default is 72000 CPU seconds; --time-tol is wall-clock here
 fit_building --theta 23.29,7.61,... # render 18 given parameters to PLY, no search
 fit_character                      # bg_noise / intensity 1, quick-evaluation settings
 fit_character --imperfection perfect --num-runs 5
 fit_character --iteration-tol 1000 --fast-training 0 --num-runs 50   # the paper's settings
+```
+
+## Thread Limited Multi-Thread Runs
+```sh
+OMP_NUM_THREADS=1 ./build/fit_cylinder [OPTIONS]
+OMP_NUM_THREADS=8 ./build/fit_cylinder [OPTIONS]
 ```
 
 Every program accepts `--help`, `--seed N` and `--quiet`. 
@@ -88,7 +94,7 @@ The algorithms follow the MATLAB code line by line. Defaults match the MATLAB sc
 
 The mesh is written as triangles (concave outlines such as the arches are ear-clipped), and every triangle is written in both windings (double-sided), so it displays completely in viewers that fan-fill polygons or hide back faces, such as macOS Preview or Meshy.
 
-`tools/plot_fit.py DIR out.png` draws data against model. These files are also rewritten whenever the search improves (at most every 30 CPU seconds), so a run that is stopped early keeps its best model. 
+`tools/plot_fit.py DIR out.png` draws data against model. These files are also rewritten whenever the search improves (at most every 30 wall-clock seconds), so a run that is stopped early keeps its best model. 
 
 `--max-evals N` with a fixed `--seed` reproduces a run exactly, whatever the machine load.
 

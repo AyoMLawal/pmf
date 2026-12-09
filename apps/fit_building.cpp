@@ -12,7 +12,7 @@ int main(int argc, char** argv) try {
            "             [--resolution 0.06] [--seed N] [--quiet]\n"
            "             [--theta v1,...,v18]   render these parameters only "
            "(no search)\n"
-           "Defaults follow fit_building.m (time-tol 72000 CPU seconds).\n";
+           "Defaults follow fit_building.m (time-tol 72000 wall-clock seconds).\n";
     return 0;
   }
   const std::string root = a.str("root", ".");

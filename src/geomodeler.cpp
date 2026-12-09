@@ -2,6 +2,10 @@
 
 #include <cstdio>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace pmf {
 
 GeoModeler::GeoModeler(const Grammar& g, const GeoArgs& a, const Cloud* data)
@@ -46,27 +50,40 @@ GeoModeler::GeoModeler(const Grammar& g, const GeoArgs& a, const Cloud* data)
 }
 
 void GeoModeler::generate(const std::vector<double>& theta) {
+  generate(res, theta);
+}
+
+void GeoModeler::generate(Resource& r, const std::vector<double>& theta) const {
   // generate.m: breadth-first derivation from the start rule.
-  res.theta = theta;
-  res.nodes.clear();
-  res.terminals.clear();
-  res.nodes.push_back(g_.start(&res, Scope()));
-  while (!res.nodes.empty()) {
-    RulePtr node = std::move(res.nodes.front());
-    res.nodes.pop_front();
+  r.theta = theta;
+  r.nodes.clear();
+  r.terminals.clear();
+  r.nodes.push_back(g_.start(&r, Scope()));
+  while (!r.nodes.empty()) {
+    RulePtr node = std::move(r.nodes.front());
+    r.nodes.pop_front();
     if (node->isTerminal)
-      res.terminals.push_back(std::move(node));
+      r.terminals.push_back(std::move(node));
     else
       node->produce();
   }
 }
 
-void GeoModeler::render() {
-  res.clear();
-  for (auto& t : res.terminals) {
+void GeoModeler::render() { render(res); }
+
+void GeoModeler::render(Resource& r) const {
+  r.clear();
+  for (auto& t : r.terminals) {
     t->render();
-    if (!t->topSamplingLevelAllReached) res.topSamplingLevelAllReached = false;
+    if (!t->topSamplingLevelAllReached) r.topSamplingLevelAllReached = false;
   }
+}
+
+std::unique_ptr<Resource> GeoModeler::makeWorkerResource() const {
+  auto r = std::make_unique<Resource>();
+  r->resolution = res.resolution;
+  r->translation = res.translation;
+  return r;
 }
 
 void GeoModeler::renderModel(const std::vector<double>& theta) {
@@ -78,24 +95,28 @@ void GeoModeler::renderModel(const std::vector<double>& theta) {
 }
 
 double GeoModeler::estimate() {
+  score = estimate(res);
+  return score;
+}
+
+double GeoModeler::estimate(Resource& r) const {
   // estimate.m: score = measure / (WMM^lambda + epsilon)
-  require(!res.terminals.empty(), "estimate: no terminals");
-  render();
-  require(!res.cloud.empty(), "estimate: empty model cloud");
+  require(!r.terminals.empty(), "estimate: no terminals");
+  render(r);
+  require(!r.cloud.empty(), "estimate: empty model cloud");
   double emd;
   if (a_.simType == "WMM") {
     double sum = 0;
-    for (auto& p : res.cloud) sum += tree_.nearest(p);
-    emd = sum / double(res.cloud.size());
+    for (auto& p : r.cloud) sum += tree_.nearest(p);
+    emd = sum / double(r.cloud.size());
   } else if (a_.simType == "MM") {
     emd = 0;
-    for (auto& p : res.cloud) emd = std::max(emd, tree_.nearest(p));
+    for (auto& p : r.cloud) emd = std::max(emd, tree_.nearest(p));
   } else {
     throw std::runtime_error("unknown simType " + a_.simType);
   }
   const double epsilon = 1e-8;
-  score = res.measure / (std::pow(emd, a_.lambda) + epsilon);
-  return score;
+  return r.measure / (std::pow(emd, a_.lambda) + epsilon);
 }
 
 double GeoModeler::estimate(const std::vector<double>& theta) {
@@ -109,32 +130,40 @@ void GeoModeler::getBestNest(Nest& nest, const Nest& newnest,
   // getBestNest.m with early rejection: score coarse renderings first and
   // stop refining as soon as the candidate is worse than its nest.
   const int earlyRejectStep = 4;
-  for (size_t j = 0; j < nest.size(); ++j) {
+  const long n = long(nest.size());
+  long invalid = 0;
+#pragma omp parallel for schedule(dynamic, 1) reduction(+ : invalid)
+  for (size_t j = 0; j < n; ++j) {
+#ifdef _OPENMP
+    Resource &r = *workers_[omp_get_thread_num()];
+#else
+    Resource &r = *workers_[0];
+#endif
     int level = a_.earlyRejection ? 0 : -1;
     bool accepted = false;
     double fnew = 0;
     try {
-      generate(newnest[j]);
-      res.topSamplingLevelAllReached = false;
-      while (!res.topSamplingLevelAllReached) {
-        res.topSamplingLevelAllReached = true;
-        res.currSamplingLevel = level;
-        estimate();
-        fnew = -score;
+      generate(r, newnest[j]);
+      r.topSamplingLevelAllReached = false;
+      while (!r.topSamplingLevelAllReached) {
+        r.topSamplingLevelAllReached = true;
+        r.currSamplingLevel = level;
+        fnew = -estimate(r);
         accepted = (fnew <= fitness[j]);
         if (!accepted) break;
         level += earlyRejectStep;
       }
     } catch (const ModelError&) {
       accepted = false;  // MATLAB would stop with an assertion error here
-      ++invalidCandidates;
+      ++invalid;
     }
-    res.currSamplingLevel = -1;
+    r.currSamplingLevel = -1;
     if (accepted) {
       fitness[j] = fnew;
       nest[j] = newnest[j];
     }
   }
+  invalidCandidates += invalid;
   size_t k = 0;
   for (size_t j = 1; j < fitness.size(); ++j)
     if (fitness[j] < fitness[k]) k = j;  // MATLAB min(): first minimum
@@ -191,7 +220,18 @@ GeoModeler::Nest GeoModeler::emptyNests(const Nest& nest, double pa,
 void GeoModeler::cuckooSearch(Random& rng) {
   // GeoModeler/cuckooSearch.m
   if (!hasData_) throw std::runtime_error("cuckooSearch needs data");
-  const double startTime = cpuTime();
+  const double startTime = wallTime();
+
+  // One render buffer per thread. Built here, not in the constructor, so
+  // they copy the final resolution and translation.
+#ifdef _OPENMP
+  const int nThreads = omp_get_max_threads();
+#else
+  const int nThreads = 1;
+#endif
+  workers_.clear();
+  for (int t = 0; t < nThreads; ++t) workers_.push_back(makeWorkerResource());
+  if (a_.verbose) std::printf("cuckoo search on %d thread(s)\n", nThreads);
   evol = Evolution{};
   evol.times.push_back(0);
   evol.iters.push_back(0);
@@ -217,7 +257,7 @@ void GeoModeler::cuckooSearch(Random& rng) {
   if (onImprove) onImprove(*this);
 
   long N_iter = 0;
-  double elapsed = cpuTime() - startTime;
+  double elapsed = wallTime() - startTime;
   while (elapsed < a_.timeTol &&
          (a_.maxEvaluations < 0 || N_iter < a_.maxEvaluations)) {
     double fnew;
@@ -228,7 +268,7 @@ void GeoModeler::cuckooSearch(Random& rng) {
     newnest = emptyNests(nest, pa, rng);
     getBestNest(nest, newnest, fitness, fnew, best);
     N_iter += n;
-    elapsed = cpuTime() - startTime;
+    elapsed = wallTime() - startTime;
     if (fnew < fmin) {
       fmin = fnew;
       bestnest = best;
@@ -248,7 +288,8 @@ void GeoModeler::cuckooSearch(Random& rng) {
   }
   evol.finalScore = evol.scores.back();
   numEvolvedIters = N_iter;
-  time = cpuTime() - startTime;
+  time = wallTime() - startTime;
+  workers_.clear();
   bestScore = -fmin;
   bestTheta = bestnest;
 }

@@ -18,6 +18,12 @@ add_executable(fit_building apps/fit_building.cpp)
 target_link_libraries(fit_building pmf)
 
 find_package(PNG REQUIRED)
+
+find_package(OpenMP)
+if(OpenMP_CXX_FOUND)
+  target_link_libraries(pmf PUBLIC OpenMP::OpenMP_CXX)
+endif()
+
 add_library(bpl STATIC src/bpl/core.cpp src/bpl/image.cpp src/bpl/motor.cpp src/bpl/skeleton.cpp
             src/bpl/bottomup.cpp src/bpl/search.cpp src/bpl/charmodeler.cpp)
 target_link_libraries(bpl PUBLIC pmf PNG::PNG)

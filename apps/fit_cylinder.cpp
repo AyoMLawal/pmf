@@ -12,7 +12,7 @@ int main(int argc, char** argv) try {
            "             [--data-resolution 0.6] [--time-tol SECONDS] "
            "[--max-evals N]\n"
            "             [--num-fittings 1] [--seed N] [--quiet]\n"
-           "Defaults follow fit_cylinder.m (time-tol 10800 CPU seconds).\n";
+           "Defaults follow fit_cylinder.m (time-tol 10800 wall-clock seconds).\n";
     return 0;
   }
   const std::string root = a.str("root", ".");

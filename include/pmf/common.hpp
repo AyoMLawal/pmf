@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <ctime>
 #include <random>
@@ -52,8 +53,15 @@ inline double sind(double deg) {
   return std::sin(deg * M_PI / 180.0);
 }
 
-// Process CPU time in seconds, like MATLAB cputime.
+// Process CPU time in seconds, like MATLAB cputime. With OpenMP this sums
+// all threads, so it is no longer a usable search budget.
 inline double cpuTime() { return double(std::clock()) / CLOCKS_PER_SEC; }
+
+// Monotonic wall-clock time in seconds: the search budget under OpenMP.
+inline double wallTime() {
+  using namespace std::chrono;
+  return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
 
 // The MATLAB sampling grid (1/2^(L+1) : 1/2^L : 1): 2^L midpoints in (0,1).
 inline std::vector<double> midpoints(int level) {
